@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>BrowserCraft Ultimate</title>
+<style>
+body{margin:0;overflow:hidden;background:black;font-family:monospace}
+#ui{
+position:fixed;bottom:20px;left:50%;transform:translateX(-50%);
+color:white
+}
+#hp{position:fixed;top:10px;left:10px;color:white}
+#info{position:fixed;top:40px;left:10px;color:white}
+</style>
+</head>
+<body>
+
+<div id="hp">HP:100</div>
+<div id="info">Click to Start | WASD Move | Shift Dash | Click Attack | 1-3 Select</div>
+<div id="ui">[1] Dirt | [2] Stone | [3] Torch</div>
+
+<script type="module">
+
+import * as THREE from 
+"https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js";
+
+import { PointerLockControls } from 
+"https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/controls/PointerLockControls.js";
+
+/* ===== 基本 ===== */
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x87ceeb,50,300);
+
+const camera = new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,2000);
+camera.position.y=25;
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const light = new THREE.DirectionalLight(0xffffff,1);
+scene.add(light);
+scene.add(new THREE.AmbientLight(0xffffff,0.4));
+
+/* ===== 操作 ===== */
+
+const controls=new PointerLockControls(camera,document.body);
+document.body.onclick=()=>controls.lock();
+scene.add(controls.getObject());
+
+let keys={};
+document.addEventListener("keydown",e=>keys[e.code]=true);
+document.addEventListener("keyup",e=>keys[e.code]=false);
+
+/* ===== プレイヤー ===== */
+
+let hp=100;
+let velocityY=0;
+let canJump=false;
+let selected=1;
+
+/* ===== ワールド ===== */
+
+const CHUNK=16;
+const DIST=2;
+const chunks=new Map();
+const blocks=[];
+const zombies=[];
+
+function noise(x,z){
+return Math.floor(Math.sin(x*0.05)*Math.cos(z*0.05)*6+10);
+}
+
+function generateChunk(cx,cz){
+const group=new THREE.Group();
+
+for(let x=0;x<CHUNK;x++){
+for(let z=0;z<CHUNK;z++){
+
+const wx=cx*CHUNK+x;
+const wz=cz*CHUNK+z;
+const h=noise(wx,wz);
+
+for(let y=0;y<=h;y++){
+let color=0x8B4513;
+if(y===h) color=0x55aa55;
+if(y<5) color=0x888888;
+
+const cube=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+new THREE.MeshLambertMaterial({color})
+);
+cube.position.set(wx,y,wz);
+group.add(cube);
+blocks.push(cube);
+}
+
+if(Math.random()<0.05 && h>8){
+generateTree(wx,h+1,wz,group);
+}
+
+}
+}
+scene.add(group);
+chunks.set(cx+","+cz,group);
+}
+
+function generateTree(x,y,z,parent){
+for(let i=0;i<4;i++){
+const trunk=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+new THREE.MeshLambertMaterial({color:0x8B4513})
+);
+trunk.position.set(x,y+i,z);
+parent.add(trunk);
+}
+for(let lx=-2;lx<=2;lx++){
+for(let lz=-2;lz<=2;lz++){
+const leaf=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+new THREE.MeshLambertMaterial({color:0x228B22})
+);
+leaf.position.set(x+lx,y+4,z+lz);
+parent.add(leaf);
+}
+}
+}
+
+function updateChunks(){
+const cx=Math.floor(camera.position.x/CHUNK);
+const cz=Math.floor(camera.position.z/CHUNK);
+
+for(let x=-DIST;x<=DIST;x++){
+for(let z=-DIST;z<=DIST;z++){
+const key=(cx+x)+","+(cz+z);
+if(!chunks.has(key)) generateChunk(cx+x,cz+z);
+}
+}
+}
+
+/* ===== ゾンビ ===== */
+
+function spawnZombie(){
+const geo=new THREE.BoxGeometry(1,2,1);
+const mat=new THREE.MeshLambertMaterial({color:0x00aa00});
+const z=new THREE.Mesh(geo,mat);
+z.position.set(
+camera.position.x+Math.random()*30-15,
+20,
+camera.position.z+Math.random()*30-15
+);
+z.userData.hp=30;
+scene.add(z);
+zombies.push(z);
+}
+
+function updateZombies(delta){
+zombies.forEach(z=>{
+const dx=camera.position.x-z.position.x;
+const dz=camera.position.z-z.position.z;
+const dist=Math.sqrt(dx*dx+dz*dz);
+if(dist<50){
+z.position.x+=dx*0.5*delta;
+z.position.z+=dz*0.5*delta;
+}
+if(dist<2){
+hp-=10*delta;
+document.getElementById("hp").innerText="HP:"+Math.floor(hp);
+if(hp<=0) respawn();
+}
+});
+}
+
+/* ===== 攻撃 ===== */
+
+document.addEventListener("mousedown",()=>{
+zombies.forEach(z=>{
+if(z.position.distanceTo(camera.position)<3){
+z.userData.hp-=10;
+if(z.userData.hp<=0){
+scene.remove(z);
+}
+}
+});
+});
+
+/* ===== リスポーン ===== */
+
+function respawn(){
+hp=100;
+camera.position.set(0,25,0);
+}
+
+/* ===== 昼夜 ===== */
+
+let time=0;
+function updateDayNight(delta){
+time+=delta*0.1;
+const sunY=Math.sin(time)*100;
+light.position.set(100,sunY,100);
+scene.background=new THREE.Color().setHSL(0.6,0.5,0.5+sunY/200);
+if(sunY<0 && Math.random()<0.01) spawnZombie();
+}
+
+/* ===== 物理 ===== */
+
+function updatePlayer(delta){
+
+let speed=10;
+if(keys["ShiftLeft"]) speed=20;
+
+if(keys["KeyW"]) controls.moveForward(speed*delta);
+if(keys["KeyS"]) controls.moveForward(-speed*delta);
+if(keys["KeyA"]) controls.moveRight(-speed*delta);
+if(keys["KeyD"]) controls.moveRight(speed*delta);
+
+velocityY-=30*delta;
+camera.position.y+=velocityY*delta;
+
+if(camera.position.y<20){
+velocityY=0;
+camera.position.y=20;
+canJump=true;
+}
+
+if(keys["Space"] && canJump){
+velocityY=15;
+canJump=false;
+}
+
+}
+
+/* ===== アニメ ===== */
+
+const clock=new THREE.Clock();
+
+function animate(){
+requestAnimationFrame(animate);
+const delta=clock.getDelta();
+updateChunks();
+updatePlayer(delta);
+updateZombies(delta);
+updateDayNight(delta);
+renderer.render(scene,camera);
+}
+
+animate();
+
+window.onresize=()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(innerWidth,innerHeight);
+};
+
+</script>
+</body>
+</html>
